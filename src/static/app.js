@@ -3,6 +3,68 @@ document.addEventListener("DOMContentLoaded", () => {
   const activitySelect = document.getElementById("activity");
   const signupForm = document.getElementById("signup-form");
   const messageDiv = document.getElementById("message");
+  const participantLists = new Map();
+  let messageTimeout;
+
+  function showMessage(message, type) {
+    messageDiv.textContent = message;
+    messageDiv.className = type;
+    messageDiv.classList.remove("hidden");
+
+    clearTimeout(messageTimeout);
+    messageTimeout = setTimeout(() => {
+      messageDiv.classList.add("hidden");
+    }, 5000);
+  }
+
+  function createParticipantItem(activity, email, participants) {
+    const participant = document.createElement("li");
+    participant.className = "participant-row";
+
+    const participantEmail = document.createElement("span");
+    participantEmail.className = "participant-email";
+    participantEmail.textContent = email;
+
+    const removeButton = document.createElement("button");
+    removeButton.className = "participant-remove";
+    removeButton.type = "button";
+    removeButton.textContent = "×";
+    removeButton.setAttribute("aria-label", `Unregister ${email} from ${activity}`);
+    removeButton.title = "Unregister participant";
+    removeButton.addEventListener("click", async () => {
+      removeButton.disabled = true;
+      try {
+        const response = await fetch(
+          `/activities/${encodeURIComponent(activity)}/participants?email=${encodeURIComponent(email)}`,
+          { method: "DELETE" }
+        );
+        const result = await response.json();
+
+        if (!response.ok) {
+          throw new Error(result.detail || "Failed to unregister participant");
+        }
+
+        participant.remove();
+        participants.count.textContent = Number(participants.count.textContent) - 1;
+        participants.availability.textContent = Number(participants.availability.textContent) + 1;
+        if (participants.list.children.length === 0) {
+          const emptyMessage = document.createElement("li");
+          emptyMessage.className = "participants-empty";
+          emptyMessage.textContent = "No participants yet";
+          participants.list.appendChild(emptyMessage);
+        }
+        showMessage(result.message, "success");
+      } catch (error) {
+        showMessage(error.message || "Failed to unregister participant. Please try again.", "error");
+        console.error("Error unregistering participant:", error);
+      } finally {
+        removeButton.disabled = false;
+      }
+    });
+
+    participant.append(participantEmail, removeButton);
+    return participant;
+  }
 
   // Function to fetch activities from API
   async function fetchActivities() {
@@ -24,8 +86,44 @@ document.addEventListener("DOMContentLoaded", () => {
           <h4>${name}</h4>
           <p>${details.description}</p>
           <p><strong>Schedule:</strong> ${details.schedule}</p>
-          <p><strong>Availability:</strong> ${spotsLeft} spots left</p>
+          <p><strong>Availability:</strong> <span class="spots-left">${spotsLeft}</span> spots left</p>
         `;
+
+        const participantsSection = document.createElement("div");
+        participantsSection.className = "participants-section";
+
+        const participantsHeading = document.createElement("h5");
+        participantsHeading.className = "participants-heading";
+        participantsHeading.textContent = "Participants";
+
+        const participantCount = document.createElement("span");
+        participantCount.className = "participants-count";
+        participantCount.textContent = details.participants.length;
+        participantsHeading.appendChild(participantCount);
+
+        const participantsList = document.createElement("ul");
+        participantsList.className = "participants-list";
+
+        const participants = {
+          list: participantsList,
+          count: participantCount,
+          availability: activityCard.querySelector(".spots-left"),
+        };
+        participantLists.set(name, participants);
+
+        if (details.participants.length > 0) {
+          details.participants.forEach((email) => {
+            participantsList.appendChild(createParticipantItem(name, email, participants));
+          });
+        } else {
+          const emptyMessage = document.createElement("li");
+          emptyMessage.className = "participants-empty";
+          emptyMessage.textContent = "No participants yet";
+          participantsList.appendChild(emptyMessage);
+        }
+
+        participantsSection.append(participantsHeading, participantsList);
+        activityCard.appendChild(participantsSection);
 
         activitiesList.appendChild(activityCard);
 
@@ -59,24 +157,21 @@ document.addEventListener("DOMContentLoaded", () => {
       const result = await response.json();
 
       if (response.ok) {
-        messageDiv.textContent = result.message;
-        messageDiv.className = "success";
+        showMessage(result.message, "success");
+        const participants = participantLists.get(activity);
+        if (participants) {
+          participants.list.querySelector(".participants-empty")?.remove();
+          participants.list.appendChild(createParticipantItem(activity, email, participants));
+          participants.count.textContent = Number(participants.count.textContent) + 1;
+          participants.availability.textContent = Number(participants.availability.textContent) - 1;
+        }
         signupForm.reset();
       } else {
-        messageDiv.textContent = result.detail || "An error occurred";
-        messageDiv.className = "error";
+        showMessage(result.detail || "An error occurred", "error");
       }
 
-      messageDiv.classList.remove("hidden");
-
-      // Hide message after 5 seconds
-      setTimeout(() => {
-        messageDiv.classList.add("hidden");
-      }, 5000);
     } catch (error) {
-      messageDiv.textContent = "Failed to sign up. Please try again.";
-      messageDiv.className = "error";
-      messageDiv.classList.remove("hidden");
+      showMessage("Failed to sign up. Please try again.", "error");
       console.error("Error signing up:", error);
     }
   });
